@@ -1,0 +1,297 @@
+HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Integration Visualizer</title>
+    <!-- Math.js library for safe expression evaluation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f7fb;
+            color: #333;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+        h2 { margin-top: 0; color: #1e293b; }
+        .layout {
+            display: grid;
+            grid-template-columns: 280px 1fr;
+            gap: 20px;
+        }
+        @media (max-width: 768px) {
+            .layout { grid-template-columns: 1fr; }
+        }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            background: #f8fafc;
+            padding: 16px;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+        }
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        label {
+            font-size: 14px;
+            font-weight: 600;
+            color: #475569;
+        }
+        input[type="text"], input[type="number"] {
+            padding: 8px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 15px;
+        }
+        input:focus {
+            outline: 2px solid #3b82f6;
+            border-color: transparent;
+        }
+        .result-box {
+            margin-top: 10px;
+            padding: 12px;
+            background: #e0f2fe;
+            border-radius: 6px;
+            border-left: 4px solid #0284c7;
+        }
+        .result-title { font-size: 13px; font-weight: 600; color: #0369a1; text-transform: uppercase; }
+        .result-value { font-size: 22px; font-weight: bold; color: #0c4a6e; margin-top: 4px; }
+        .canvas-container {
+            position: relative;
+            width: 100%;
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        canvas { display: block; width: 100%; height: 450px; }
+        .error-msg { color: #dc2626; font-size: 13px; margin-top: 4px; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Definite Integral Calculator & Visualizer</h2>
+    <div class="layout">
+        <!-- Sidebar Controls -->
+        <div class="controls">
+            <div class="input-group">
+                <label for="functionInput">Function f(x)</label>
+                <input type="text" id="functionInput" value="x^2 - 2">
+                <div id="errorMsg" class="error-msg">Invalid function syntax</div>
+            </div>
+            <div class="input-group">
+                <label for="lowerBound">Lower Bound (a)</label>
+                <input type="number" id="lowerBound" value="-1" step="0.5">
+            </div>
+            <div class="input-group">
+                <label for="upperBound">Upper Bound (b)</label>
+                <input type="number" id="upperBound" value="2" step="0.5">
+            </div>
+            <div class="input-group">
+                <label for="intervals">Visual Accuracy (Trapezoids)</label>
+                <input type="range" id="intervals" min="4" max="150" value="40" style="width:100%">
+            </div>
+            <div class="result-box">
+                <div class="result-title">Calculated Area</div>
+                <div class="result-value" id="integralResult">0.0000</div>
+            </div>
+        </div>
+
+        <!-- Canvas Workspace -->
+        <div class="canvas-container">
+            <canvas id="plotCanvas"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('plotCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // Inputs
+    const funcInput = document.getElementById('functionInput');
+    const lowerInput = document.getElementById('lowerBound');
+    const upperInput = document.getElementById('upperBound');
+    const intervalsInput = document.getElementById('intervals');
+    const resultDisplay = document.getElementById('integralResult');
+    const errorMsg = document.getElementById('errorMsg');
+
+    // Graph viewport parameters
+    const minX = -5, maxX = 5;
+    let minY = -5, maxY = 5;
+
+    function resizeCanvas() {
+        // High DPI layout fix
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * window.devicePixelRatio;
+        canvas.height = rect.height * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+
+    // Convert math coordinates to screen pixels
+    function toScreenX(x, width) {
+        return ((x - minX) / (maxX - minX)) * width;
+    }
+    function toScreenY(y, height) {
+        return height - (((y - minY) / (maxY - minY)) * height);
+    }
+
+    function evaluateFunction(compiledExpr, x) {
+        try {
+            return compiledExpr.evaluate({ x: x });
+        } catch (e) {
+            return NaN;
+        }
+    }
+
+    function updateGraph() {
+        const width = canvas.width / window.devicePixelRatio;
+        const height = canvas.height / window.devicePixelRatio;
+        
+        ctx.clearRect(0, 0, width, height);
+
+        let exprString = funcInput.value;
+        let compiled;
+        try {
+            compiled = math.compile(exprString);
+            // Test execution to catch input patterns like 'xx' early
+            compiled.evaluate({x: 1});
+            errorMsg.style.display = 'none';
+        } catch (e) {
+            errorMsg.style.display = 'block';
+            return;
+        }
+
+        const a = parseFloat(lowerInput.value) || 0;
+        const b = parseFloat(upperInput.value) || 0;
+        const n = parseInt(intervalsInput.value);
+
+        // Auto vertical scale to keep function view optimal
+        let sampleMax = -Infinity;
+        let sampleMin = Infinity;
+        for (let i = 0; i <= width; i++) {
+            let x = minX + (i / width) * (maxX - minX);
+            let y = evaluateFunction(compiled, x);
+            if (!isNaN(y) && isFinite(y)) {
+                if (y > sampleMax) sampleMax = y;
+                if (y < sampleMin) sampleMin = y;
+            }
+        }
+        // Fallback or pad standard view boundaries
+        minY = Math.min(-2, sampleMin - 1);
+        maxY = Math.max(2, sampleMax + 1);
+
+        // 1. Draw Grid Lines and Axes
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        for (let x = Math.ceil(minX); x <= maxX; x++) {
+            ctx.beginPath();
+            ctx.moveTo(toScreenX(x, width), 0);
+            ctx.lineTo(toScreenX(x, width), height);
+            ctx.stroke();
+        }
+        for (let y = Math.ceil(minY); y <= maxY; y++) {
+            ctx.beginPath();
+            ctx.moveTo(0, toScreenY(y, height));
+            ctx.lineTo(width, toScreenY(y, height));
+            ctx.stroke();
+        }
+
+        // Main Axis Lines
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); // X-Axis
+        ctx.moveTo(0, toScreenY(0, height)); ctx.lineTo(width, toScreenY(0, height));
+        ctx.stroke();
+        ctx.beginPath(); // Y-Axis
+        ctx.moveTo(toScreenX(0, width), 0); ctx.lineTo(toScreenX(0, width), height);
+        ctx.stroke();
+
+        // 2. Shading Area under the Curve (Trapezoidal Rule Approximation)
+        const dx = (b - a) / n;
+        let integralSum = 0;
+
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.25)'; // Clear light-blue fill
+        ctx.strokeStyle = 'rgba(59, 130, 246, 0.4)';
+        ctx.lineWidth = 1;
+
+        for (let i = 0; i < n; i++) {
+            let x1 = a + i * dx;
+            let x2 = x1 + dx;
+            let y1 = evaluateFunction(compiled, x1);
+            let y2 = evaluateFunction(compiled, x2);
+
+            if (isNaN(y1) || isNaN(y2) || !isFinite(y1) || !isFinite(y2)) continue;
+
+            // Track continuous Area
+            integralSum += ((y1 + y2) / 2) * dx;
+
+            // Draw individual Trapezoid Slice
+            ctx.beginPath();
+            ctx.moveTo(toScreenX(x1, width), toScreenY(0, height));
+            ctx.lineTo(toScreenX(x1, width), toScreenY(y1, height));
+            ctx.lineTo(toScreenX(x2, width), toScreenY(y2, height));
+            ctx.lineTo(toScreenX(x2, width), toScreenY(0, height));
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        // Display results
+        resultDisplay.textContent = integralSum.toFixed(4);
+
+        // 3. Draw actual continuous function curve line
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        let started = false;
+
+        for (let i = 0; i <= width; i++) {
+            let px = minX + (i / width) * (maxX - minX);
+            let py = evaluateFunction(compiled, px);
+
+            if (!isNaN(py) && isFinite(py)) {
+                if (!started) {
+                    ctx.moveTo(toScreenX(px, width), toScreenY(py, height));
+                    started = true;
+                } else {
+                    ctx.lineTo(toScreenX(px, width), toScreenY(py, height));
+                }
+            } else {
+                started = false; // Break path line safely over asymptotes or undefined holes
+            }
+        }
+        ctx.stroke();
+    }
+
+    // Attach Event Listeners for real-time recalculation
+    [funcInput, lowerInput, upperInput, intervalsInput].forEach(element => {
+        element.addEventListener('input', updateGraph);
+    });
+
+    window.addEventListener('resize', () => {
+        resizeCanvas();
+        updateGraph();
+    });
+
+    // Initialize layout setup on run
+    resizeCanvas();
+    updateGraph();
+</script>
+</body>
+</html>
